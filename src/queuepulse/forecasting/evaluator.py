@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from time import perf_counter
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -14,7 +14,7 @@ from queuepulse.models import QueueSnapshot
 
 @dataclass(frozen=True)
 class BacktestMetrics:
-    """Summary accuracy, uncertainty calibration, and runtime metrics for a forecaster."""
+    """Summary accuracy, uncertainty calibration, alerting, and runtime metrics for a forecaster."""
 
     model_name: str
     scenario_name: str
@@ -24,9 +24,14 @@ class BacktestMetrics:
     rmse: float
     smape: float
     pi95_coverage: float
-    alert_precision: float
-    alert_recall: float
-    alert_f1: float
+    n_positive_origins: int
+    alert_tp: int
+    alert_fp: int
+    alert_fn: int
+    alert_precision: Optional[float]
+    alert_recall: Optional[float]
+    alert_f1: Optional[float]
+    max_lead_time_steps: Optional[int]
     avg_runtime_ms: float
 
 
@@ -65,6 +70,7 @@ class RollingBacktester:
         runtimes_ms: List[float] = []
 
         tp = fp = fn = 0
+        pre_breach_lead_steps: List[int] = []
         origins = list(range(self.min_train_steps, n - self.horizon_steps + 1, self.stride))
 
         for cut in origins:
@@ -91,18 +97,28 @@ class RollingBacktester:
             smapes.extend((200.0 * np.abs(diff) / denom).tolist())
             covered.extend(((actuals >= lows) & (actuals <= highs)).astype(int).tolist())
 
-            actual_breach = bool(np.any(actuals >= self.alert_threshold))
+            breach_indices = np.where(actuals >= self.alert_threshold)[0]
+            actual_breach = bool(len(breach_indices) > 0)
             pred_breach = fc.threshold_breach_step is not None
             if pred_breach and actual_breach:
                 tp += 1
+                if train_slice[-1].messages_ready < self.alert_threshold:
+                    # First actual crossing step (1-indexed) gives advance warning lead time in steps
+                    pre_breach_lead_steps.append(int(breach_indices[0]) + 1)
             elif pred_breach and not actual_breach:
                 fp += 1
             elif not pred_breach and actual_breach:
                 fn += 1
 
-        prec = tp / (tp + fp) if (tp + fp) > 0 else 1.0
-        rec = tp / (tp + fn) if (tp + fn) > 0 else 1.0
-        f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+        n_pos = tp + fn
+        prec: Optional[float] = (tp / (tp + fp)) if (tp + fp) > 0 else None
+        rec: Optional[float] = (tp / n_pos) if n_pos > 0 else None
+        if n_pos == 0:
+            f1: Optional[float] = None
+        elif prec is not None and rec is not None and (prec + rec) > 0:
+            f1 = 2 * prec * rec / (prec + rec)
+        else:
+            f1 = 0.0
 
         return BacktestMetrics(
             model_name=forecaster.name,
@@ -113,9 +129,14 @@ class RollingBacktester:
             rmse=round(float(np.sqrt(np.mean(sq_errs))), 2),
             smape=round(float(np.mean(smapes)), 2),
             pi95_coverage=round(float(np.mean(covered)), 4),
-            alert_precision=round(prec, 4),
-            alert_recall=round(rec, 4),
-            alert_f1=round(f1, 4),
+            n_positive_origins=n_pos,
+            alert_tp=tp,
+            alert_fp=fp,
+            alert_fn=fn,
+            alert_precision=round(prec, 4) if prec is not None else None,
+            alert_recall=round(rec, 4) if rec is not None else None,
+            alert_f1=round(f1, 4) if f1 is not None else None,
+            max_lead_time_steps=max(pre_breach_lead_steps) if pre_breach_lead_steps else None,
             avg_runtime_ms=round(float(np.mean(runtimes_ms)), 3),
         )
 

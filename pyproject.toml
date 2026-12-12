@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "queuepulse"
-version = "1.0.0"
+version = "1.0.1"
 description = "Lightweight backlog forecasting, dead-letter queue diagnostics, and operational advice for RabbitMQ and Celery."
 readme = "README.md"
 license = {text = "MIT"}

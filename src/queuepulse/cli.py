@@ -166,10 +166,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             res = bt.compare(forecasters, snaps, scenario_name=name)
             print(f"\n--- Scenario: {name} (n={len(snaps)}, h={args.horizon}) ---")
             for mname, m in res.items():
+                f1_str = f"{m.alert_f1:4.2f}" if m.alert_f1 is not None else " N/A"
                 print(
                     f"  {mname:18s} | MAE={m.mae:7.2f} | RMSE={m.rmse:7.2f} | "
                     f"sMAPE={m.smape:5.1f}% | PI95={m.pi95_coverage:5.1%} | "
-                    f"AlertF1={m.alert_f1:4.2f} | {m.avg_runtime_ms:5.2f} ms"
+                    f"AlertF1={f1_str} (P={m.n_positive_origins},FP={m.alert_fp}) | {m.avg_runtime_ms:5.2f} ms"
                 )
         return 0
 

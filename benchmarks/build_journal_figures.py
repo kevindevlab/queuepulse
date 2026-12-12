@@ -585,7 +585,7 @@ def build_slide2_graphical_abstract(prs: Presentation) -> None:
     _add_round_rect(slide, x3 + 0.02, card_y + 0.02, card_w - 0.04, 0.16, GREEN, border=None, radius=0.4)
     _add_text(
         slide, x3 + 0.15, card_y + 0.28, card_w - 0.30, 0.78,
-        [("Verified Closed-Loop\nImpact", 15.5, True, GREEN_DARK)],
+        [("Simulated & Live\nOperational Impact", 15.5, True, GREEN_DARK)],
         align=PP_ALIGN.CENTER,
         line_spacing=1.1,
     )
@@ -622,7 +622,7 @@ def build_slide2_graphical_abstract(prs: Presentation) -> None:
     _add_round_rect(slide, x3 + 0.22, card_y + 5.42, card_w - 0.44, 0.72, SLATE_200, border=None, radius=0.16)
     _add_text(
         slide, x3 + 0.22, card_y + 5.42, card_w - 0.44, 0.72,
-        [("19.25 ms/queue  |  Zero External DB\nMIT Open Source", 10.0, True, SLATE_700)],
+        [("35 s Live Lead Time  |  Zero External DB\nMIT Open Source", 10.0, True, SLATE_700)],
         align=PP_ALIGN.CENTER,
         line_spacing=1.22,
     )
@@ -762,7 +762,7 @@ def build_upgraded_data_pdfs() -> None:
     ym = [s.messages_ready for s in burst_mit]
     ax.plot(t, yb, color="#DC2626", lw=2.0, ls="--", label="Passive monitoring (no action)")
     ax.plot(t, ym, color="#16A34A", lw=2.3, label=f"QueuePulse scaling (4 → {rec_cons} workers)")
-    ax.axvline(det_b, color="#1E3A8A", ls=":", lw=1.4, label=f"Early warning (t = {det_b} min)")
+    ax.axvline(det_b, color="#1E3A8A", ls=":", lw=1.4, label=f"Checkpoint t = {det_b} min (act +2m)")
     ax.fill_between(t, ym, yb, where=np.array(yb) > np.array(ym), color="#16A34A", alpha=0.10)
     ax.annotate("Peak backlog\n-88.8%\n(97.3k → 10.9k)", xy=(155, 97286), xytext=(52, 54000),
                 arrowprops=dict(arrowstyle="->", color="#B91C1C", lw=1.3, connectionstyle="arc3,rad=-0.12"),
@@ -780,7 +780,7 @@ def build_upgraded_data_pdfs() -> None:
     dm = [s.dlq_messages for s in dlq_mit]
     ax2.plot(t2, db, color="#DC2626", lw=2.0, ls="--", label="Unmitigated poison-pill loop")
     ax2.plot(t2, dm, color="#1E3A8A", lw=2.3, label="After QueuePulse DLQ quarantine")
-    ax2.axvline(det_d, color="#D97706", ls=":", lw=1.4, label=f"DLQ root-cause alert (t = {det_d} min)")
+    ax2.axvline(det_d, color="#D97706", ls=":", lw=1.4, label=f"Checkpoint t = {det_d} min (act +2m)")
     ax2.fill_between(t2, dm, db, where=np.array(db) > np.array(dm), color="#2563EB", alpha=0.09)
     ax2.annotate("Final DLQ\n-80.7%\n(21.6k → 4.2k)", xy=(165, 21583), xytext=(52, 12800),
                  arrowprops=dict(arrowstyle="->", color="#1E3A8A", lw=1.3, connectionstyle="arc3,rad=-0.12"),
@@ -863,6 +863,116 @@ def build_upgraded_data_pdfs() -> None:
     fig.savefig(PREVIEW_DIR / "fig4_dashboard_overview.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
+    # --- Fig 5: Live RabbitMQ 3.12 + Celery Consumer-Stall Case Study ---
+    live_json = BENCH_DIR / "live_case_study.json"
+    if live_json.exists():
+        with live_json.open("r", encoding="utf-8") as fh:
+            live = json.load(fh)
+        tl = live["timeline"]
+        ts = np.array([r["elapsed_s"] for r in tl], dtype=float)
+        ready = np.array([r["messages_ready"] for r in tl], dtype=float)
+        peak_fc = np.array([r["peak_pred_backlog"] for r in tl], dtype=float)
+        pub_r = np.array([r["publish_rate"] for r in tl], dtype=float)
+        ack_r = np.array([r["ack_rate"] for r in tl], dtype=float)
+        h_score = np.array([r["health_score"] for r in tl], dtype=float)
+
+        t_stall = float(live["stall_injected_at_s"])
+        t_alert = float(live["first_forecast_alert_at_s"])
+        t_breach = float(live["actual_breach_at_s"])
+        t_rec = float(live["recovery_started_at_s"])
+        t_drain = float(live["backlog_drained_at_s"])
+        lead_s = float(live["empirical_lead_time_s"])
+        drain_s = float(live["drain_duration_s"])
+        thr = float(live["alert_threshold"])
+
+        fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.25), gridspec_kw={"width_ratios": [1.12, 1.0]})
+
+        ax = axes[0]
+        ax.axvspan(t_alert, t_breach, color="#FEF3C7", alpha=0.65, zorder=0, label=f"Advance warning ({lead_s:.0f} s lead)")
+        ax.axvspan(t_rec, t_drain, color="#DCFCE7", alpha=0.55, zorder=0, label=f"Guided drain ({drain_s:.0f} s)")
+        ax.plot(ts, ready, color="#0F172A", lw=2.3, marker="o", ms=3.2, label="Observed ready backlog")
+        ax.plot(ts, peak_fc, color="#2563EB", lw=1.8, ls="--", label="Rolling 75 s peak forecast")
+        ax.axhline(thr, color="#DC2626", ls="--", lw=1.2, alpha=0.85, label=f"Alert threshold ({int(thr)})")
+        ax.axvline(t_stall, color="#64748B", ls=":", lw=1.2)
+        ax.axvline(t_alert, color="#D97706", ls=":", lw=1.3)
+        ax.axvline(t_breach, color="#DC2626", ls=":", lw=1.3)
+        ax.axvline(t_rec, color="#16A34A", ls=":", lw=1.3)
+
+        ax.annotate(
+            f"1st forecast alert\nt = {t_alert:.0f} s (ready=56)\n{lead_s:.0f} s before breach",
+            xy=(t_alert, 56),
+            xytext=(6, 540),
+            arrowprops=dict(arrowstyle="->", color="#B45309", lw=1.2, connectionstyle="arc3,rad=0.14"),
+            fontsize=7.9,
+            fontweight="bold",
+            color="#92400E",
+            bbox=dict(boxstyle="round,pad=0.3", fc="#FFFBEB", ec="#FCD34D"),
+        )
+        ax.annotate(
+            f"Actual breach\nt = {t_breach:.0f} s (ready=412)",
+            xy=(t_breach, 412),
+            xytext=(164, 960),
+            arrowprops=dict(arrowstyle="->", color="#B91C1C", lw=1.2, connectionstyle="arc3,rad=-0.10"),
+            fontsize=7.9,
+            fontweight="bold",
+            color="#991B1B",
+            ha="center",
+            bbox=dict(boxstyle="round,pad=0.28", fc="#FEF2F2", ec="#FECACA"),
+        )
+        ax.annotate(
+            f"4 workers restored\nt = {t_rec:.0f} s → 0 at {t_drain:.0f} s",
+            xy=(t_drain, 8),
+            xytext=(167, 250),
+            arrowprops=dict(arrowstyle="->", color="#15803D", lw=1.2, connectionstyle="arc3,rad=0.14"),
+            fontsize=7.9,
+            fontweight="bold",
+            color="#166534",
+            ha="center",
+            bbox=dict(boxstyle="round,pad=0.28", fc="#F0FDF4", ec="#86EFAC"),
+        )
+        ax.set_xlim(0, 204)
+        ax.set_ylim(-25, 1250)
+        ax.set_xlabel("Elapsed Time (seconds)")
+        ax.set_ylabel("Messages (Backlog / Peak Forecast)")
+        ax.set_title("(a) Live RabbitMQ Backlog, Forecast & Lead Time")
+        ax.grid(True, alpha=0.25, ls="--")
+        ax.legend(loc="upper left", fontsize=7.5, frameon=True, facecolor="white", framealpha=0.94, edgecolor="#E2E8F0")
+
+        ax2 = axes[1]
+        ax2.axvspan(0, t_stall, color="#F8FAFC", alpha=0.8, zorder=0)
+        ax2.axvspan(t_stall, t_rec, color="#FEF2F2", alpha=0.45, zorder=0)
+        ax2.axvspan(t_rec, 204, color="#F0FDF4", alpha=0.45, zorder=0)
+        l1 = ax2.plot(ts, pub_r, color="#EA580C", lw=2.0, label="Publish rate (msg/s)")
+        l2 = ax2.plot(ts, ack_r, color="#0D9488", lw=2.1, label="Ack rate (msg/s)")
+        ax2.axvline(t_stall, color="#64748B", ls=":", lw=1.2)
+        ax2.axvline(t_rec, color="#16A34A", ls=":", lw=1.2)
+        ax2.set_xlim(0, 204)
+        ax2.set_ylim(-2, 64)
+        ax2.set_xlabel("Elapsed Time (seconds)")
+        ax2.set_ylabel("Broker Message Rate (msg/s)")
+        ax2.grid(True, alpha=0.25, ls="--")
+
+        ax2r = ax2.twinx()
+        ax2r.spines["top"].set_visible(False)
+        ax2r.spines["right"].set_color("#1E3A8A")
+        ax2r.tick_params(axis="y", colors="#1E3A8A")
+        l3 = ax2r.plot(ts, h_score, color="#1E3A8A", lw=2.0, ls="-.", label="Health Score (0–100)")
+        ax2r.set_ylabel("Composite Health Score", color="#1E3A8A")
+        ax2r.set_ylim(40, 118)
+
+        ax2.text(30, 62.0, "Healthy\n(2 workers)", ha="center", va="top", fontsize=7.8, fontweight="bold", color="#334155")
+        ax2.text(90, 62.0, "Consumer Stall\n(0 workers)", ha="center", va="top", fontsize=7.8, fontweight="bold", color="#991B1B")
+        ax2.text(165, 62.0, "Recovery\n(4 workers)", ha="center", va="top", fontsize=7.8, fontweight="bold", color="#166534")
+
+        lines = l1 + l2 + l3
+        ax2.legend(lines, [ln.get_label() for ln in lines], loc="center right", fontsize=7.8, frameon=True, facecolor="white", framealpha=0.92, edgecolor="#E2E8F0")
+        ax2.set_title("(b) Live Rates & Composite Health Telemetry")
+
+        fig.tight_layout()
+        fig.savefig(FIG_DIR / "fig5_live_rabbitmq_case_study.pdf", bbox_inches="tight")
+        fig.savefig(PREVIEW_DIR / "fig5_live_rabbitmq_case_study.png", dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
 
 # ---------------------------------------------------------------------------
 # Add Slides 3-5 (Data Charts Showcase) + Export Slides 1-2 via PowerPoint COM
@@ -876,12 +986,16 @@ def build_pptx_and_export_pdfs() -> None:
     build_slide1_architecture(prs)
     build_slide2_graphical_abstract(prs)
 
-    # Slides 3-5: Data figures embedded into deck for unified author presentation
+    # Slides 3-6: Data figures embedded into deck for unified author presentation
     data_slides = [
         ("Figure 2: Multi-Model Lag Forecasting & Rolling-Origin Accuracy", PREVIEW_DIR / "fig2_lag_forecasting.png"),
-        ("Figure 3: Closed-Loop Operational Advice Impact", PREVIEW_DIR / "fig3_advisory_impact.png"),
+        ("Figure 3: Counterfactual Simulated Intervention Impact", PREVIEW_DIR / "fig3_advisory_impact.png"),
         ("Figure 4: Multi-Queue Health Scorecard & Root-Cause Matrix", PREVIEW_DIR / "fig4_dashboard_overview.png"),
     ]
+    if (PREVIEW_DIR / "fig5_live_rabbitmq_case_study.png").exists():
+        data_slides.append(
+            ("Figure 5: Live RabbitMQ 3.12 + Celery Consumer-Stall Case Study", PREVIEW_DIR / "fig5_live_rabbitmq_case_study.png")
+        )
     for title_txt, img_path in data_slides:
         sl = prs.slides.add_slide(prs.slide_layouts[6])
         _add_rect(sl, 0, 0, 13.333, 7.5, WHITE)
@@ -925,8 +1039,14 @@ def build_pptx_and_export_pdfs() -> None:
         page.mediabox.lower_left = (llx, lly)
         page.mediabox.upper_right = (urx, ury)
         writer.add_page(page)
-        with out_pdf.open("wb") as fh:
-            writer.write(fh)
+        try:
+            with out_pdf.open("wb") as fh:
+                writer.write(fh)
+        except PermissionError:
+            alt = out_pdf.with_name(out_pdf.stem + "_updated.pdf")
+            with alt.open("wb") as fh:
+                writer.write(fh)
+            print(f"Warning: {out_pdf.name} locked; wrote updated copy to {alt.name}")
 
     save_cropped_page(0, FIG_DIR / "fig1_architecture.pdf", (0.35, 0.30, 0.35, 0.18))
     save_cropped_page(1, FIG_DIR / "graphical_abstract.pdf", (0.45, 0.42, 0.45, 0.42))
@@ -938,9 +1058,11 @@ def build_pptx_and_export_pdfs() -> None:
         "fig2_lag_forecasting.pdf",
         "fig3_advisory_impact.pdf",
         "fig4_dashboard_overview.pdf",
+        "fig5_live_rabbitmq_case_study.pdf",
     ]:
         p = FIG_DIR / pdf_name
-        print(f"Vector PDF ready: {p.name} ({p.stat().st_size:,} bytes)")
+        if p.exists():
+            print(f"Vector PDF ready: {p.name} ({p.stat().st_size:,} bytes)")
 
 
 def main() -> None:

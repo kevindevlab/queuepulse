@@ -117,23 +117,55 @@ class AnomalyDetector:
             rej = latest.dlq_reason_rejected
             exp = latest.dlq_reason_expired
             mxl = latest.dlq_reason_maxlen
-            total_reasons = max(1, rej + exp + mxl)
+            total_reasons = rej + exp + mxl
 
-            if rej >= exp and rej >= mxl and (rej > 0 or avg_redeliver > 0.5):
-                code = "QP-DLQ-001"
-                title = "Poison-pill message rejection loop feeding DLQ"
-                cause = (
-                    "Malformed payloads or unhandled downstream exceptions trigger repeated nack/reject "
-                    f"redeliveries ({avg_redeliver:.1f} msg/s) before dead-letter routing."
+            if total_reasons > 0:
+                basis = "x-death-counts"
+                if rej >= exp and rej >= mxl and rej > 0:
+                    code = "QP-DLQ-001"
+                    title = "Poison-pill message rejection loop feeding DLQ"
+                    cause = (
+                        "Malformed payloads or unhandled downstream exceptions trigger repeated nack/reject "
+                        f"redeliveries ({avg_redeliver:.1f} msg/s) before dead-letter routing."
+                    )
+                elif exp >= rej and exp >= mxl and exp > 0:
+                    code = "QP-DLQ-002"
+                    title = "Queue TTL expiration cascade into DLQ"
+                    cause = "Backlog residence time exceeds configured x-message-ttl, causing stale tasks to expire into DLQ."
+                else:
+                    code = "QP-DLQ-003"
+                    title = "Dead-letter queue max-length overflow"
+                    cause = "Messages are overflowing configured x-max-length bounds into the paired dead-letter queue."
+                evidence = (
+                    f"DLQ holds {latest.dlq_messages} msgs (ingress={avg_dlq_rate:.2f} msg/s, "
+                    f"redeliver={avg_redeliver:.2f} msg/s; x-death counts: rejected={rej / total_reasons:.0%}, "
+                    f"expired={exp / total_reasons:.0%}, maxlen={mxl / total_reasons:.0%})."
                 )
-            elif exp >= rej and exp >= mxl and exp > 0:
-                code = "QP-DLQ-002"
-                title = "Queue TTL expiration cascade into DLQ"
-                cause = "Backlog residence time exceeds configured x-message-ttl, causing stale tasks to expire into DLQ."
+            elif avg_redeliver > 0.5:
+                basis = "live-redelivery-heuristic"
+                code = "QP-DLQ-001"
+                title = "Likely poison-pill rejection loop feeding DLQ (redelivery-inferred)"
+                cause = (
+                    f"Elevated redelivery rate ({avg_redeliver:.1f} msg/s) concurrent with DLQ growth suggests "
+                    "repeated nack/reject cycles (inferred without per-message x-death header counts)."
+                )
+                evidence = (
+                    f"DLQ holds {latest.dlq_messages} msgs (ingress={avg_dlq_rate:.2f} msg/s, "
+                    f"redeliver={avg_redeliver:.2f} msg/s; x-death reason counts unavailable in read-only /api/queues telemetry)."
+                )
             else:
-                code = "QP-DLQ-003"
-                title = "Dead-letter queue growth / max-length overflow"
-                cause = "Messages are overflowing queue length bounds or accumulating in paired DLQ without draining."
+                basis = "undetermined"
+                code = "QP-DLQ-004"
+                title = "Dead-letter queue growth (root cause undetermined)"
+                cause = (
+                    "DLQ depth or ingress rate is elevated, but read-only /api/queues telemetry lacks per-message "
+                    "x-death reason counts (rejected vs. expired vs. maxlen) and redelivery rate is low; "
+                    "inspect DLQ x-death headers directly."
+                )
+                evidence = (
+                    f"DLQ holds {latest.dlq_messages} msgs (ingress={avg_dlq_rate:.2f} msg/s, "
+                    f"redeliver={avg_redeliver:.2f} msg/s; x-death reason counts unavailable in read-only /api/queues telemetry)."
+                )
 
             findings.append(
                 DiagnosticFinding(
@@ -141,11 +173,7 @@ class AnomalyDetector:
                     category="dlq",
                     severity=sev,
                     title=title,
-                    evidence=(
-                        f"DLQ holds {latest.dlq_messages} msgs (ingress={avg_dlq_rate:.2f} msg/s, "
-                        f"redeliver={avg_redeliver:.2f} msg/s; rejected={rej / total_reasons:.0%}, "
-                        f"expired={exp / total_reasons:.0%}, maxlen={mxl / total_reasons:.0%})."
-                    ),
+                    evidence=evidence,
                     root_cause=cause,
                     metrics={
                         "dlq_messages": latest.dlq_messages,
@@ -154,6 +182,7 @@ class AnomalyDetector:
                         "rejected_count": rej,
                         "expired_count": exp,
                         "maxlen_count": mxl,
+                        "classification_basis": basis,
                     },
                 )
             )

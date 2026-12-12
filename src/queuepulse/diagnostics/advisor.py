@@ -176,13 +176,26 @@ class OperationalAdvisor:
                     f"Reject/redeliver loop ({latest.redeliver_rate:.1f} msg/s) wastes worker CPU cycles "
                     f"and has accumulated {latest.dlq_messages} dead-lettered messages."
                 )
+                expected_impact = "Stops retry amplification storm and recovers wasted consumer throughput immediately."
                 cmds = [
                     f"rabbitmqadmin get queue={dlq_name} count=10 ackmode=ack_requeue_true",
                     f"rabbitmqctl set_policy -p {latest.vhost} dlx-cap '^{dlq_name}$' '{{\"max-length\":50000,\"message-ttl\":604800000}}' --apply-to queues",
                 ]
+            elif "QP-DLQ-004" in finding_codes:
+                summary = f"Inspect x-death headers in '{dlq_name}' to confirm root cause before replay"
+                rationale = (
+                    f"Dead-letter queue '{dlq_name}' holds {latest.dlq_messages} messages, but read-only "
+                    "/api/queues polling does not expose per-message x-death reason counts (rejected/expired/maxlen)."
+                )
+                expected_impact = "Distinguishes rejection, TTL expiry, and max-length overflow without mutating queue state."
+                cmds = [
+                    f"rabbitmqadmin get queue={dlq_name} count=5 ackmode=ack_requeue_true",
+                    f"rabbitmqctl list_queues -p {latest.vhost} name arguments messages_ready",
+                ]
             else:
-                summary = f"Review x-message-ttl and attach DLQ replay/draining worker on '{dlq_name}'"
+                summary = f"Review x-message-ttl/x-max-length policies and attach DLQ draining worker on '{dlq_name}'"
                 rationale = f"Dead-letter queue '{dlq_name}' holds {latest.dlq_messages} messages from expiry/overflow."
+                expected_impact = "Prevents recurring TTL/max-length drops and drains dead-lettered backlog safely."
                 cmds = [
                     f"rabbitmqctl list_policies -p {latest.vhost}",
                     f"rabbitmqadmin get queue={dlq_name} count=10 ackmode=ack_requeue_true",
@@ -196,7 +209,7 @@ class OperationalAdvisor:
                     action_type="dlq_remediation",
                     summary=summary,
                     rationale=rationale,
-                    expected_impact="Stops retry amplification storm and recovers wasted consumer throughput immediately.",
+                    expected_impact=expected_impact,
                     parameters={"dlq_name": dlq_name, "dlq_messages": latest.dlq_messages},
                     cli_commands=cmds,
                 )

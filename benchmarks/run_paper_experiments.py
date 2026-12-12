@@ -79,9 +79,14 @@ def run_forecasting_benchmarks(traces: Dict[str, list]) -> pd.DataFrame:
                     "rmse": m.rmse,
                     "smape": m.smape,
                     "pi95_coverage": m.pi95_coverage,
+                    "n_positive_origins": m.n_positive_origins,
+                    "alert_tp": m.alert_tp,
+                    "alert_fp": m.alert_fp,
+                    "alert_fn": m.alert_fn,
                     "alert_precision": m.alert_precision,
                     "alert_recall": m.alert_recall,
                     "alert_f1": m.alert_f1,
+                    "max_lead_time_steps": m.max_lead_time_steps,
                     "avg_runtime_ms": m.avg_runtime_ms,
                 }
             )
@@ -91,11 +96,11 @@ def run_forecasting_benchmarks(traces: Dict[str, list]) -> pd.DataFrame:
 
 
 def run_intervention_experiments(traces: Dict[str, list]) -> Dict[str, dict]:
-    """Compare passive monitoring vs. applying QueuePulse advice at early-warning onset."""
+    """Compare passive monitoring vs. counterfactual simulated interventions at fixed inspection checkpoints."""
     engine = QueuePulseEngine(forecaster_name="adaptive_ensemble", horizon_steps=15, alert_threshold=500.0)
     outcomes = {}
 
-    # 1. Traffic burst + consumer stall (detect around step 103, apply recommended worker scaling)
+    # 1. Traffic burst + consumer stall (fixed inspection checkpoint t = 103, applied at t + 2)
     burst_cfg = PRESET_SCENARIOS["traffic_burst_stall"]
     burst_base = traces["traffic_burst_stall"]
     detect_step = 103
@@ -112,6 +117,9 @@ def run_intervention_experiments(traces: Dict[str, list]) -> Dict[str, dict]:
     ).simulate()
     outcomes["traffic_burst_stall"] = {
         "detect_step": detect_step,
+        "intervention_step": detect_step + 2,
+        "emitted_findings": [f.code for f in rep_at_detect.findings],
+        "emitted_advice": [a.action_type for a in rep_at_detect.advice],
         "recommended_consumers": rec_cons,
         "baseline_peak_backlog": max(s.messages_ready for s in burst_base),
         "mitigated_peak_backlog": max(s.messages_ready for s in burst_mit),
@@ -126,17 +134,24 @@ def run_intervention_experiments(traces: Dict[str, list]) -> Dict[str, dict]:
         "mitigated_series": [s.messages_ready for s in burst_mit],
     }
 
-    # 2. Poison pill DLQ loop
+    # 2. Poison pill DLQ loop (fixed inspection checkpoint t = 105; verify engine emits DLQ remediation)
     dlq_cfg = PRESET_SCENARIOS["dlq_poison_pill"]
     dlq_base = traces["dlq_poison_pill"]
     dlq_detect = 105
+    rep_dlq = engine.analyze_queue(dlq_base[:dlq_detect])
+    dlq_quarantine_recommended = any(a.action_type == "dlq_remediation" for a in rep_dlq.advice)
+    if not dlq_quarantine_recommended:
+        raise RuntimeError(f"Expected dlq_remediation advice at checkpoint t={dlq_detect}, got {rep_dlq.advice}")
     dlq_mit = WorkloadSimulator(
         dlq_cfg,
         intervention_step=dlq_detect + 2,
-        intervention_quarantine_dlq=True,
+        intervention_quarantine_dlq=dlq_quarantine_recommended,
     ).simulate()
     outcomes["dlq_poison_pill"] = {
         "detect_step": dlq_detect,
+        "intervention_step": dlq_detect + 2,
+        "emitted_findings": [f.code for f in rep_dlq.findings],
+        "emitted_advice": [a.action_type for a in rep_dlq.advice],
         "baseline_final_dlq": dlq_base[-1].dlq_messages,
         "mitigated_final_dlq": dlq_mit[-1].dlq_messages,
         "dlq_reduction_pct": round((1.0 - dlq_mit[-1].dlq_messages / max(1, dlq_base[-1].dlq_messages)) * 100.0, 2),
@@ -146,7 +161,7 @@ def run_intervention_experiments(traces: Dict[str, list]) -> Dict[str, dict]:
         "mitigated_dlq_series": [s.dlq_messages for s in dlq_mit],
     }
 
-    # 3. Prefetch starvation
+    # 3. Prefetch starvation (fixed inspection checkpoint t = 100, applied at t + 2)
     pf_cfg = PRESET_SCENARIOS["prefetch_starvation"]
     pf_base = traces["prefetch_starvation"]
     pf_detect = 100
@@ -166,6 +181,9 @@ def run_intervention_experiments(traces: Dict[str, list]) -> Dict[str, dict]:
     ).simulate()
     outcomes["prefetch_starvation"] = {
         "detect_step": pf_detect,
+        "intervention_step": pf_detect + 2,
+        "emitted_findings": [f.code for f in rep_pf.findings],
+        "emitted_advice": [a.action_type for a in rep_pf.advice],
         "recommended_prefetch": rec_pf,
         "recommended_consumers": rec_pf_cons,
         "baseline_peak_backlog": max(s.messages_ready for s in pf_base),

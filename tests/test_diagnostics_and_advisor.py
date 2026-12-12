@@ -97,3 +97,65 @@ def test_zero_consumer_orphan_and_memory_alarm_detected():
     codes = {f.code for f in findings}
     assert "QP-CONS-001" in codes
     assert "QP-MEM-001" in codes
+
+
+def _make_dlq_history(rej: int = 0, exp: int = 0, mxl: int = 0, redeliver: float = 0.0):
+    t0 = datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)
+    return [
+        QueueSnapshot(
+            timestamp=t0 + timedelta(seconds=60 * i),
+            queue_name="orders.dlx_test",
+            messages_ready=20,
+            messages_unacked=4,
+            publish_rate=20.0,
+            deliver_rate=20.0,
+            ack_rate=18.0,
+            redeliver_rate=redeliver,
+            consumers=2,
+            dlq_messages=250 + 20 * i,
+            dlq_ingress_rate=2.5,
+            dlq_reason_rejected=rej,
+            dlq_reason_expired=exp,
+            dlq_reason_maxlen=mxl,
+        )
+        for i in range(12)
+    ]
+
+
+def test_dlq_three_way_classification_from_x_death_counts():
+    detector = AnomalyDetector()
+    for kwargs, expected_code in [
+        ({"rej": 300, "exp": 5, "mxl": 0}, "QP-DLQ-001"),
+        ({"rej": 0, "exp": 300, "mxl": 5}, "QP-DLQ-002"),
+        ({"rej": 0, "exp": 5, "mxl": 300}, "QP-DLQ-003"),
+    ]:
+        snaps = _make_dlq_history(**kwargs)
+        fc = AdaptiveEnsembleForecaster().forecast(snaps, horizon_steps=8, alert_threshold=500)
+        dlq_findings = [f for f in detector.analyze(snaps, fc) if f.category == "dlq"]
+        assert len(dlq_findings) == 1
+        assert dlq_findings[0].code == expected_code
+        assert dlq_findings[0].metrics["classification_basis"] == "x-death-counts"
+
+
+def test_dlq_live_readonly_without_reason_counts_marks_undetermined_or_redelivery():
+    detector = AnomalyDetector()
+    advisor = OperationalAdvisor()
+
+    # Live read-only /api/queues without x-death counts and low redelivery -> undetermined (QP-DLQ-004)
+    snaps_unknown = _make_dlq_history(rej=0, exp=0, mxl=0, redeliver=0.0)
+    fc_u = AdaptiveEnsembleForecaster().forecast(snaps_unknown, horizon_steps=8, alert_threshold=500)
+    findings_u = detector.analyze(snaps_unknown, fc_u)
+    dlq_u = [f for f in findings_u if f.category == "dlq"]
+    assert len(dlq_u) == 1
+    assert dlq_u[0].code == "QP-DLQ-004"
+    assert dlq_u[0].metrics["classification_basis"] == "undetermined"
+    advice_u = advisor.recommend(snaps_unknown, fc_u, findings_u)
+    assert any("x-death" in a.summary.lower() for a in advice_u)
+
+    # Live read-only /api/queues with elevated redelivery rate -> redelivery-inferred QP-DLQ-001
+    snaps_redel = _make_dlq_history(rej=0, exp=0, mxl=0, redeliver=4.0)
+    fc_r = AdaptiveEnsembleForecaster().forecast(snaps_redel, horizon_steps=8, alert_threshold=500)
+    dlq_r = [f for f in detector.analyze(snaps_redel, fc_r) if f.category == "dlq"]
+    assert len(dlq_r) == 1
+    assert dlq_r[0].code == "QP-DLQ-001"
+    assert dlq_r[0].metrics["classification_basis"] == "live-redelivery-heuristic"

@@ -37,7 +37,20 @@ def test_queue_flow_outperforms_ewma_on_burst_stall():
     )
     assert results["queue_flow"].mae < results["ewma"].mae
     assert results["adaptive_ensemble"].mae < results["ewma"].mae
+    assert results["adaptive_ensemble"].n_positive_origins > 0
+    assert results["adaptive_ensemble"].alert_f1 is not None
     assert results["adaptive_ensemble"].alert_f1 >= 0.85
+
+
+def test_zero_breach_scenarios_report_undefined_f1_and_zero_fp_for_ensemble():
+    bt = RollingBacktester(horizon_steps=10, min_train_steps=35, stride=3, alert_threshold=500.0)
+    for scenario in ("diurnal_healthy", "dlq_poison_pill"):
+        snaps = WorkloadSimulator(PRESET_SCENARIOS[scenario]).simulate()
+        m = bt.evaluate(AdaptiveEnsembleForecaster(), snaps, scenario_name=scenario)
+        assert m.n_positive_origins == 0
+        assert m.alert_f1 is None
+        assert m.alert_recall is None
+        assert m.alert_fp == 0
 
 
 def test_ensemble_weights_sum_to_one():
