@@ -1,0 +1,36 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: queuepulse-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  queuepulse:
+    build: .
+    container_name: queuepulse-monitor
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    command:
+      - "serve"
+      - "--url"
+      - "http://rabbitmq:15672"
+      - "--username"
+      - "guest"
+      - "--password"
+      - "guest"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"

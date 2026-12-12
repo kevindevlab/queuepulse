@@ -1,0 +1,27 @@
+# Python build & cache artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Unpublished manuscript drafts & local preview artifacts
+paper/
+benchmarks/figure_previews/
+benchmarks/sample_dashboard_report.html
+
+# IDE & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

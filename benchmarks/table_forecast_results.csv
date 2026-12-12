@@ -1,0 +1,17 @@
+scenario,model,n_origins,mae,rmse,smape,pi95_coverage,alert_precision,alert_recall,alert_f1,avg_runtime_ms
+diurnal_healthy,ewma,46,0.0,0.0,0.0,1.0,1.0,1.0,1.0,0.183
+diurnal_healthy,holt_damped,46,0.0,0.0,0.0,1.0,1.0,1.0,1.0,1.431
+diurnal_healthy,queue_flow,46,0.0,0.0,0.0,1.0,1.0,1.0,1.0,0.303
+diurnal_healthy,adaptive_ensemble,46,0.0,0.0,0.0,1.0,1.0,1.0,1.0,11.741
+traffic_burst_stall,ewma,46,4866.25,7748.12,62.13,0.5196,1.0,0.9,0.9474,0.183
+traffic_burst_stall,holt_damped,46,1764.06,3092.63,43.36,0.5587,1.0,0.9,0.9474,1.421
+traffic_burst_stall,queue_flow,46,1307.03,2442.67,36.39,0.6043,1.0,0.9,0.9474,0.314
+traffic_burst_stall,adaptive_ensemble,46,1373.5,2541.96,49.63,0.9087,1.0,0.9,0.9474,11.973
+dlq_poison_pill,ewma,46,0.0,0.0,0.0,1.0,1.0,1.0,1.0,0.165
+dlq_poison_pill,holt_damped,46,0.0,0.0,0.0,1.0,1.0,1.0,1.0,1.377
+dlq_poison_pill,queue_flow,46,34.75,121.54,73.13,0.75,0.0,1.0,0.0,0.337
+dlq_poison_pill,adaptive_ensemble,46,6.72,38.8,16.76,1.0,1.0,1.0,1.0,11.557
+prefetch_starvation,ewma,46,3818.36,4386.56,8.02,0.85,1.0,1.0,1.0,0.183
+prefetch_starvation,holt_damped,46,1053.03,1427.36,2.1,0.4326,1.0,1.0,1.0,1.421
+prefetch_starvation,queue_flow,46,683.83,947.39,1.42,0.513,1.0,1.0,1.0,0.326
+prefetch_starvation,adaptive_ensemble,46,693.06,962.41,1.43,0.9587,1.0,1.0,1.0,12.003
